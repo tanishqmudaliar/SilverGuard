@@ -2,6 +2,9 @@
 
 An AI-powered Android SMS scam detection app that protects users — especially senior citizens — from fraudulent text messages using on-device machine learning.
 
+[![Download Release APK](https://img.shields.io/badge/Download-Release%20APK-4CAF50?logo=android&logoColor=white&style=for-the-badge)](https://github.com/tanishqmudaliar/SilverGuard/releases/download/v1.0.0/app-release.apk)
+[![Download Debug APK](https://img.shields.io/badge/Download-Debug%20APK-FF9800?logo=android&logoColor=white&style=for-the-badge)](https://github.com/tanishqmudaliar/SilverGuard/releases/download/v1.0.0/app-debug.apk)
+
 ![Flutter](https://img.shields.io/badge/Flutter-3.11-02569B?logo=flutter&logoColor=white)
 ![Dart](https://img.shields.io/badge/Dart-3.11-0175C2?logo=dart&logoColor=white)
 ![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-On_Device-7B68EE)
