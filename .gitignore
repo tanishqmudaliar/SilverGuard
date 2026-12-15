@@ -52,7 +52,8 @@ app.*.map.json
 /android/local.properties
 
 # Model files (large binary files)
-assets/ml/
+assets/ml/*
+!assets/ml/silverguard_fasttext_fusion.onnx
 
 temp/
 ml_reference/

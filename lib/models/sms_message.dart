@@ -1,3 +1,52 @@
+enum SmsCategory {
+  ham('Likely legitimate'),
+  promotional('Promotional'),
+  commercialSpam('Commercial spam'),
+  scam('Possible scam');
+
+  const SmsCategory(this.label);
+  final String label;
+}
+
+enum Mailbox {
+  unread('Unread'),
+  read('Read'),
+  sent('Sent');
+
+  const Mailbox(this.label);
+  final String label;
+}
+
+class InboxMessage {
+  final String address;
+  final String sender;
+  final String body;
+  final DateTime date;
+  final double? threatScore;
+  final SmsCategory? category;
+  final String? decision;
+
+  InboxMessage.fromMap(Map<String, Object?> row)
+    : address = row['address'] as String,
+      sender = (row['contact_name'] ?? row['address']) as String,
+      body = row['body'] as String,
+      date = DateTime.fromMillisecondsSinceEpoch(row['date'] as int),
+      threatScore = row['threat_score'] as double?,
+      category = SmsCategory.values.asNameMap()[row['category']],
+      decision = row['decision'] as String?;
+}
+
+class InboxPage {
+  static const size = 25;
+  final List<InboxMessage> messages;
+  final int number;
+  final int total;
+  int get pages => pageCount(total);
+  static int pageCount(int total) => (total + size - 1) ~/ size;
+
+  const InboxPage(this.messages, this.number, this.total);
+}
+
 /// Main SMS model for storing raw SMS from device
 /// This is the source table - no ML processing, just storage
 class SmsMessage {
@@ -9,6 +58,11 @@ class SmsMessage {
   final int read; // 0 = unread, 1 = read
   final String? serviceCenter;
   final int createdAt;
+
+  Mailbox get mailbox {
+    if (type == 2) return Mailbox.sent;
+    return read == 1 ? Mailbox.read : Mailbox.unread;
+  }
 
   SmsMessage({
     this.id,

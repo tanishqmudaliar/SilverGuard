@@ -177,36 +177,26 @@ class ScamProcessorService {
 
       try {
         // Run scam detection
-        final result = await _detector.detectScam(item.address, item.body);
+        final result = await _detector.detectScam(item.body);
 
-        // Update database with threat score
-        if (item.table == 'unread') {
-          await _dbHelper.updateUnreadThreatScore(item.id, result.threatScore);
-        } else {
-          await _dbHelper.updateReadThreatScore(item.id, result.threatScore);
-        }
-
-        // Set decision based on threat score (unread only)
-        if (result.threatScore < 0.50) {
-          // Safe — auto-mark as safe (only for unread)
-          if (item.table == 'unread') {
-            await _dbHelper.updateUnreadDecision(item.id, 'safe');
-          }
-        } else if (item.table == 'unread') {
-          // Suspicious/Scam unread SMS — send immediate notification
-          if (_notificationService.isInitialized) {
-            await _notificationService.showScamAlert(
-              id: item.id,
-              table: 'unread',
-              address: item.address,
-              body: item.body,
-              threatScore: result.threatScore,
-            );
-          }
+        final shouldAlert = await _dbHelper.saveClassification(
+          mailbox: Mailbox.values.byName(item.table),
+          id: item.id,
+          score: result.threatScore,
+          category: result.category,
+        );
+        if (shouldAlert && _notificationService.isInitialized) {
+          await _notificationService.showScamAlert(
+            id: item.id,
+            table: 'unread',
+            address: item.address,
+            body: item.body,
+            threatScore: result.threatScore,
+          );
         }
 
         debugPrint(
-          'ScamProcessor: ${item.table} id=${item.id} -> ${result.verdict} '
+          'ScamProcessor: ${item.table} id=${item.id} -> ${result.category.label} '
           '(score: ${result.threatScore.toStringAsFixed(3)})',
         );
 

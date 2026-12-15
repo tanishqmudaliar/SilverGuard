@@ -1,7 +1,7 @@
 name: silverguard
-description: "A new Flutter project."
+description: "On-device SMS scam detection and guardian alerts."
 publish_to: "none"
-version: 0.1.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.11.0
@@ -13,17 +13,18 @@ dependencies:
   flutter_contacts: ^1.1.9+2
   flutter_local_notifications: ^20.1.0
   flutter_onnxruntime: ^1.6.3
-  flutter_sms_inbox: ^1.0.4
   path: ^1.9.1
   permission_handler: ^12.0.1
   shared_preferences: ^2.5.4
   sqflite: ^2.4.2
+  unorm_dart: ^0.3.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
+  sqflite_common_ffi: ^2.4.8
 
 flutter_launcher_icons:
   android: true
@@ -33,4 +34,4 @@ flutter_launcher_icons:
 flutter:
   uses-material-design: true
   assets:
-    - assets/ml/
+    - assets/ml/silverguard_fasttext_fusion.onnx

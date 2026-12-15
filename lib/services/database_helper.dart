@@ -21,7 +21,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 3,
+      version: 5,
       onCreate: _createDB,
       onUpgrade: _upgradeDB,
     );
@@ -55,6 +55,7 @@ class DatabaseHelper {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         threat_score REAL,
+        category TEXT,
         decision TEXT,
         UNIQUE(address, date, body)
       )
@@ -72,6 +73,8 @@ class DatabaseHelper {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         threat_score REAL,
+        category TEXT,
+        decision TEXT,
         UNIQUE(address, date, body)
       )
     ''');
@@ -127,6 +130,18 @@ class DatabaseHelper {
     if (oldVersion < 3) {
       await db.execute('ALTER TABLE unread ADD COLUMN decision TEXT');
     }
+    if (oldVersion < 4) {
+      for (final table in ['unread', 'read']) {
+        await db.execute('ALTER TABLE $table ADD COLUMN category TEXT');
+        await db.execute('UPDATE $table SET threat_score = NULL');
+      }
+      await db.execute(
+        "UPDATE unread SET decision = NULL WHERE decision = 'safe'",
+      );
+    }
+    if (oldVersion < 5) {
+      await db.execute('ALTER TABLE read ADD COLUMN decision TEXT');
+    }
   }
 
   // ==================== SMS TABLE OPERATIONS ====================
@@ -141,20 +156,62 @@ class DatabaseHelper {
     );
   }
 
-  /// Insert multiple SMS messages into main table
-  Future<void> insertMultipleSms(List<SmsMessage> smsList) async {
+  /// Store one provider page atomically so a retry cannot leave the raw
+  /// count and mailbox listings out of sync.
+  Future<void> syncSmsBatch(
+    List<SmsMessage> messages,
+    String? Function(String) contactName,
+  ) async {
+    if (messages.isEmpty) return;
     final db = await database;
-    final batch = db.batch();
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final sms in messages) {
+        batch.insert(
+          'sms',
+          sms.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        batch.insert(sms.mailbox.name, {
+          'address': sms.address,
+          'contact_name': contactName(sms.address),
+          'date': sms.date,
+          'body': sms.body,
+          'service_center': sms.serviceCenter,
+          'created_at': sms.createdAt,
+          'updated_at': sms.createdAt,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        if (sms.mailbox == Mailbox.sent) continue;
 
-    for (final sms in smsList) {
-      batch.insert(
-        'sms',
-        sms.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
-    }
+        const identity = 'address = ? AND date = ? AND body = ?';
+        final args = [sms.address, sms.date, sms.body];
+        batch.update(
+          'sms',
+          {'read': sms.read},
+          where: '$identity AND read != ?',
+          whereArgs: [...args, sms.read],
+        );
 
-    await batch.commit(noResult: true);
+        // A previous sync may have placed this SMS in the other mailbox.
+        // Copy any existing classification and user action before removing it.
+        final target = sms.mailbox.name;
+        final prior = sms.mailbox == Mailbox.read ? 'unread' : 'read';
+        final matchingRow =
+            '''
+          FROM $prior WHERE address = $target.address
+            AND date = $target.date AND body = $target.body
+        ''';
+        batch.rawUpdate('''
+          UPDATE $target SET
+            threat_score = COALESCE(threat_score, (SELECT threat_score $matchingRow)),
+            category = COALESCE(category, (SELECT category $matchingRow)),
+            decision = COALESCE(decision, (SELECT decision $matchingRow))
+          WHERE $identity AND EXISTS (SELECT 1 $matchingRow)
+        ''', args);
+        batch.delete(prior, where: identity, whereArgs: args);
+      }
+      await batch.commit(noResult: true);
+    });
   }
 
   /// Get all SMS from main table
@@ -183,22 +240,6 @@ class DatabaseHelper {
     );
   }
 
-  /// Insert multiple unread SMS
-  Future<void> insertMultipleUnread(List<UnreadSms> smsList) async {
-    final db = await database;
-    final batch = db.batch();
-
-    for (final sms in smsList) {
-      batch.insert(
-        'unread',
-        sms.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
-    }
-
-    await batch.commit(noResult: true);
-  }
-
   /// Get all unread SMS
   Future<List<UnreadSms>> getAllUnread() async {
     final db = await database;
@@ -213,18 +254,44 @@ class DatabaseHelper {
     return result.first['count'] as int;
   }
 
-  /// Update threat_score in unread table
-  Future<int> updateUnreadThreatScore(int id, double threatScore) async {
+  /// Commit the model output and automatic decision together. A user decision
+  /// survives reclassification, and only the first pending update can alert.
+  Future<bool> saveClassification({
+    required Mailbox mailbox,
+    required int id,
+    required double score,
+    required SmsCategory category,
+  }) async {
     final db = await database;
-    return await db.update(
-      'unread',
-      {
-        'threat_score': threatScore,
-        'updated_at': DateTime.now().millisecondsSinceEpoch,
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    return db.transaction((txn) async {
+      final changed = await txn.update(
+        mailbox.name,
+        {
+          'threat_score': score,
+          'category': category.name,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        where: 'id = ? AND threat_score IS NULL',
+        whereArgs: [id],
+      );
+      if (changed == 0 || mailbox != Mailbox.unread) return false;
+      if (score < 0.5) {
+        await txn.update(
+          'unread',
+          {'decision': 'safe'},
+          where: 'id = ? AND decision IS NULL',
+          whereArgs: [id],
+        );
+        return false;
+      }
+      final row = await txn.query(
+        'unread',
+        columns: ['decision'],
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      return row.single['decision'] == null;
+    });
   }
 
   /// Get unchecked unread SMS (threat_score IS NULL)
@@ -263,22 +330,6 @@ class DatabaseHelper {
     );
   }
 
-  /// Insert multiple read SMS
-  Future<void> insertMultipleRead(List<ReadSms> smsList) async {
-    final db = await database;
-    final batch = db.batch();
-
-    for (final sms in smsList) {
-      batch.insert(
-        'read',
-        sms.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
-    }
-
-    await batch.commit(noResult: true);
-  }
-
   /// Get all read SMS
   Future<List<ReadSms>> getAllRead() async {
     final db = await database;
@@ -291,20 +342,6 @@ class DatabaseHelper {
     final db = await database;
     final result = await db.rawQuery('SELECT COUNT(*) as count FROM read');
     return result.first['count'] as int;
-  }
-
-  /// Update threat_score in read table
-  Future<int> updateReadThreatScore(int id, double threatScore) async {
-    final db = await database;
-    return await db.update(
-      'read',
-      {
-        'threat_score': threatScore,
-        'updated_at': DateTime.now().millisecondsSinceEpoch,
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
   }
 
   /// Get unchecked read SMS (threat_score IS NULL)
@@ -346,22 +383,6 @@ class DatabaseHelper {
     );
   }
 
-  /// Insert multiple sent SMS
-  Future<void> insertMultipleSent(List<SentSms> smsList) async {
-    final db = await database;
-    final batch = db.batch();
-
-    for (final sms in smsList) {
-      batch.insert(
-        'sent',
-        sms.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.ignore,
-      );
-    }
-
-    await batch.commit(noResult: true);
-  }
-
   /// Get all sent SMS
   Future<List<SentSms>> getAllSent() async {
     final db = await database;
@@ -376,79 +397,49 @@ class DatabaseHelper {
     return result.first['count'] as int;
   }
 
+  Future<InboxPage> getInboxPage(Mailbox mailbox, int requestedPage) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final table = mailbox.name;
+      final total = Sqflite.firstIntValue(
+        await txn.rawQuery('SELECT COUNT(*) FROM $table'),
+      )!;
+      final last = InboxPage.pageCount(total);
+      final number = requestedPage.clamp(1, last == 0 ? 1 : last);
+      final rows = await txn.query(
+        table,
+        orderBy: 'date DESC, id DESC',
+        limit: InboxPage.size,
+        offset: (number - 1) * InboxPage.size,
+      );
+      return InboxPage(rows.map(InboxMessage.fromMap).toList(), number, total);
+    });
+  }
+
   // ==================== STATISTICS ====================
 
   /// Get database statistics with all threat levels
   Future<Map<String, int>> getStats() async {
     final db = await database;
 
-    final smsCount = await db.rawQuery('SELECT COUNT(*) as count FROM sms');
-    final unreadCount = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM unread',
-    );
-    final readCount = await db.rawQuery('SELECT COUNT(*) as count FROM read');
-    final sentCount = await db.rawQuery('SELECT COUNT(*) as count FROM sent');
-
-    // Threat level counts from both unread and read tables
-    // UNCHECKED: threat_score IS NULL
-    final uncheckedUnread = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM unread WHERE threat_score IS NULL',
-    );
-    final uncheckedRead = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM read WHERE threat_score IS NULL',
-    );
-
-    // SAFE: threat_score < 0.30
-    final safeUnread = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM unread WHERE threat_score IS NOT NULL AND threat_score < 0.30',
-    );
-    final safeRead = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM read WHERE threat_score IS NOT NULL AND threat_score < 0.30',
-    );
-
-    // UNCERTAIN: 0.30 <= threat_score < 0.50
-    final uncertainUnread = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM unread WHERE threat_score >= 0.30 AND threat_score < 0.50',
-    );
-    final uncertainRead = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM read WHERE threat_score >= 0.30 AND threat_score < 0.50',
-    );
-
-    // SUSPICIOUS: 0.50 <= threat_score < 0.70
-    final suspiciousUnread = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM unread WHERE threat_score >= 0.50 AND threat_score < 0.70',
-    );
-    final suspiciousRead = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM read WHERE threat_score >= 0.50 AND threat_score < 0.70',
-    );
-
-    // SCAM: threat_score >= 0.70
-    final scamUnread = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM unread WHERE threat_score >= 0.70',
-    );
-    final scamRead = await db.rawQuery(
-      'SELECT COUNT(*) as count FROM read WHERE threat_score >= 0.70',
-    );
-
-    return {
-      'total': smsCount.first['count'] as int,
-      'unread': unreadCount.first['count'] as int,
-      'read': readCount.first['count'] as int,
-      'sent': sentCount.first['count'] as int,
-      'unchecked':
-          (uncheckedUnread.first['count'] as int) +
-          (uncheckedRead.first['count'] as int),
-      'safe':
-          (safeUnread.first['count'] as int) + (safeRead.first['count'] as int),
-      'uncertain':
-          (uncertainUnread.first['count'] as int) +
-          (uncertainRead.first['count'] as int),
-      'suspicious':
-          (suspiciousUnread.first['count'] as int) +
-          (suspiciousRead.first['count'] as int),
-      'scam':
-          (scamUnread.first['count'] as int) + (scamRead.first['count'] as int),
-    };
+    final rows = await db.rawQuery('''
+      SELECT
+        (SELECT COUNT(*) FROM sms) AS total,
+        (SELECT COUNT(*) FROM unread) AS unread,
+        (SELECT COUNT(*) FROM read) AS read,
+        (SELECT COUNT(*) FROM sent) AS sent,
+        COUNT(*) - COUNT(threat_score) AS unchecked,
+        COUNT(CASE WHEN threat_score < 0.30 THEN 1 END) AS safe,
+        COUNT(CASE WHEN threat_score >= 0.30 AND threat_score < 0.50 THEN 1 END) AS uncertain,
+        COUNT(CASE WHEN threat_score >= 0.50 AND threat_score < 0.70 THEN 1 END) AS suspicious,
+        COUNT(CASE WHEN threat_score >= 0.70 THEN 1 END) AS scam
+      FROM (
+        SELECT threat_score FROM unread
+        UNION ALL
+        SELECT threat_score FROM read
+      )
+    ''');
+    return rows.single.cast<String, int>();
   }
 
   // ==================== GUARDIANS TABLE OPERATIONS ====================

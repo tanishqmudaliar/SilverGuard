@@ -2,18 +2,35 @@
 
 An AI-powered Android SMS scam detection app that protects users — especially senior citizens — from fraudulent text messages using on-device machine learning.
 
-[![Download Release APK](https://img.shields.io/badge/Download-Release%20APK-4CAF50?logo=android&logoColor=white&style=for-the-badge)](https://github.com/tanishqmudaliar/SilverGuard/releases/download/v1.0.0/app-release.apk)
-[![Download Debug APK](https://img.shields.io/badge/Download-Debug%20APK-FF9800?logo=android&logoColor=white&style=for-the-badge)](https://github.com/tanishqmudaliar/SilverGuard/releases/download/v1.0.0/app-debug.apk)
+[![Download Release APK](https://img.shields.io/badge/Download-Release%20APK-4CAF50?logo=android&logoColor=white&style=for-the-badge)](https://github.com/tanishqmudaliar/SilverGuard/releases/download/v2.0.0/app-release.apk)
+[![Download Debug APK](https://img.shields.io/badge/Download-Debug%20APK-FF9800?logo=android&logoColor=white&style=for-the-badge)](https://github.com/tanishqmudaliar/SilverGuard/releases/download/v2.0.0/app-debug.apk)
 
-![Flutter](https://img.shields.io/badge/Flutter-3.11-02569B?logo=flutter&logoColor=white)
-![Dart](https://img.shields.io/badge/Dart-3.11-0175C2?logo=dart&logoColor=white)
+![Flutter](https://img.shields.io/badge/Flutter-3.47.8-02569B?logo=flutter&logoColor=white)
+![Dart](https://img.shields.io/badge/Dart-3.13.7-0175C2?logo=dart&logoColor=white)
 ![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-On_Device-7B68EE)
 ![Android](https://img.shields.io/badge/Android-Native-3DDC84?logo=android&logoColor=white)
-![ML](https://img.shields.io/badge/ML-MobileBERT-FF6F00?logo=tensorflow&logoColor=white)
+![ML](https://img.shields.io/badge/ML-fastText-FF6F00)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Storage](https://img.shields.io/badge/Storage-SQLite-003B57?logo=sqlite&logoColor=white)
 
 ---
+
+## What changed in v2.0.0
+
+**Upgrading from v1?** Android installs SilverGuard v2 as a separate app. Open the new app, grant permissions and tap **Sync SMS**. In **Settings**, add your guardians again and choose an alert interval. The previous installation keeps its own scan history, reports and dismissals.
+
+| Area | v1.0.0 | v2.0.0 |
+| --- | --- | --- |
+| Android package | `com.example.silverguard` | `com.wholetuscook.silverguard` |
+| Model setup | Developers downloaded MobileBERT, a vocabulary and a config file separately. | The checkout includes a self-contained 15.4 MB fastText ONNX model. |
+| Classification | WordPiece encoded the sender and body into a 128-token input for a binary classifier. | The message body supplies character n-grams and 12 numeric features. Each result includes a category and a scam probability. |
+| Import | **Fetch All SMS** used the combined `flutter_sms_inbox` reader. | **Sync SMS** reads inbox and sent messages independently in batches of 250 and reconciles read status. |
+| Navigation | The dashboard combined controls, statistics and scrolling message tabs. | **Messages** opens to the inbox. Each mailbox remembers its page of 25 messages. **Overview** shows scan progress and threat counts. |
+| Local database | Schema 3 stored threat scores and unread decisions. | Schema 5 stores the category and preserves scores and decisions as messages move between Read and Unread. |
+
+Both versions run inference on the device. An unread SMS with a pending decision qualifies for an alert at a scam probability of 50% or higher. **Report** sends a preview to the guardians you configured.
+
+The sections below include expandable v1 references for the previous model, UI and setup. [Complete previous README](https://github.com/tanishqmudaliar/SilverGuard/blob/9ccfe394fe8581457b6addf57db3eb2cd9825d9c/README.md) · [v1.0.0 downloads](https://github.com/tanishqmudaliar/SilverGuard/releases/tag/v1.0.0) · [Changelog](CHANGELOG.md) · [Full diff](https://github.com/tanishqmudaliar/SilverGuard/compare/v1.0.0...v2.0.0)
 
 ## Table of Contents
 
@@ -47,25 +64,23 @@ An AI-powered Android SMS scam detection app that protects users — especially 
 
 ## Overview
 
-SilverGuard is a Flutter-based Android application that reads, monitors, and classifies SMS messages in real time using an on-device ONNX machine learning model (MobileBERT). It runs entirely offline — no data is sent to any server — ensuring complete privacy.
-
-The app is designed with elderly users in mind: when a scam or suspicious SMS is detected, it can alert trusted "guardian" contacts via SMS and show actionable notifications with **Dismiss** and **Report** buttons.
+SilverGuard is a Flutter app for Android that checks received SMS for signs of scams. The bundled fastText model runs offline through ONNX Runtime. When an unread message triggers an alert, you can dismiss it or use **Report** to send an SMS preview to your chosen guardians.
 
 ### Why SilverGuard?
 
 SMS scam attacks disproportionately target senior citizens who may not recognize phishing patterns, fake bank alerts, or social engineering tactics. SilverGuard bridges this gap by:
 
 - **Automating detection** — No technical knowledge required from the user
-- **Alerting guardians** — Family members or caretakers are notified instantly
-- **Running offline** — No internet dependency, no data leaves the device
-- **Using real AI** — Not keyword matching, but a fine-tuned transformer model that understands context
+- **Alerting guardians** — Tap **Report** to notify family members or caretakers by SMS
+- **Running offline** — Message classification runs locally without an internet connection
+- **Using real AI** — Scores character subwords and message structure together
 
 ### Key Design Principles
 
 1. **Privacy First**: All processing happens on-device. Zero telemetry, zero cloud calls.
 2. **Offline by Default**: The app works without any internet connection after initial setup.
 3. **Senior-Friendly**: Large touch targets, high-contrast dark theme, minimal navigation.
-4. **Non-Intrusive**: Runs silently in the background; only interrupts when threats are found.
+4. **Non-Intrusive**: The app queues scans and shows notifications for pending unread threats.
 5. **Actionable Alerts**: Notifications include one-tap Dismiss and Report actions.
 
 ---
@@ -74,41 +89,15 @@ SMS scam attacks disproportionately target senior citizens who may not recognize
 
 ### Real-Time SMS Monitoring
 
-- Listens for incoming SMS in both foreground and background using Android's `SMS_RECEIVED` broadcast
-- Automatically classifies new messages using the on-device AI model with highest priority
-- Displays live protection status with scanning progress indicator
-- Shows real-time badge counts for pending scam checks
-- Background SMS handler registered via `another_telephony` for persistent monitoring
-- SnackBar notifications for each new SMS received in the foreground
+Incoming foreground messages appear in the inbox and enter the scan queue. Use **Sync SMS** to import existing device messages. The monitoring indicator shows when scanning is available.
 
 ### AI-Powered Scam Detection
 
-- **MobileBERT** model fine-tuned on SMS scam datasets and exported to ONNX
-- Full **WordPiece tokenizer** implementation matching `google/mobilebert-uncased` tokenization
-- Dual-input format: sender header (DLT ID / phone number) as `text_a`, message body as `text_b`
-- Produces a continuous threat score from `0.0` (safe) to `1.0` (definite scam)
-- Four-tier verdict system: SAFE → BORDERLINE → LIKELY SCAM → HIGH RISK SCAM
-- Input tensors created as `Int64List` with shape `[1, 128]` for both `input_ids` and `attention_mask`
-- Automatic tensor cleanup after inference to prevent memory leaks
+The bundled fastText model predicts four classes for received SMS. SilverGuard stores the predicted class and the scam probability with each scanned message. Pending unread messages with a scam probability of at least 50% trigger alerts.
 
 ### SMS Management
 
-- **Fetch All SMS**: Bulk-load all SMS from the device into a local SQLite database
-- **Categorized Views**: Three-tab interface for Unread, Read, and Sent messages
-- **Contact Name Resolution**: Resolves phone numbers to contact names with flexible matching across ISD codes, leading zeros, and suffix matching
-- **Database Statistics**: Comprehensive stats card showing:
-  - Total SMS count
-  - Received (unread + read) count
-  - AI analyzed vs pending count
-  - Threat breakdown (safe, uncertain, suspicious, scam)
-  - Progress bar for analysis completion
-- **Color-Coded Threat Badges**: Each SMS displays its threat level with color-coded indicators:
-  - Green for safe (< 0.30)
-  - Grey for unchecked (null)
-  - Orange for uncertain (0.30–0.49)
-  - Red-orange for suspicious (0.50–0.69)
-  - Red for scam (≥ 0.70)
-- **Expandable SMS Cards**: Tap to reveal full message body with threat score details
+Switch between **Unread**, **Read**, and **Sent**. Each mailbox shows 25 messages per page, newest first. Tap a message for its full text, sender, timestamp and scan result. Open **Overview** to see scan progress and threat counts.
 
 ### Notification System
 
@@ -144,6 +133,13 @@ SMS scam attacks disproportionately target senior citizens who may not recognize
 
 ### Home Page Dashboard
 
+**Messages** opens directly to the paginated inbox. **Overview** shows received, analyzed and flagged counts. Guardian contacts and notification timing are available in **Settings**.
+
+<details>
+<summary>v1.0.0 reference · Dashboard and message tabs</summary>
+
+### Home Page Dashboard
+
 - **Protection Status Card**: Large hero card showing active/inactive state with animated glow
 - **SMS Monitoring Indicator**: Green dot when listener is active, grey when inactive
 - **AI Protection Indicator**: Green dot when model is loaded, shows queue count during scanning
@@ -152,18 +148,18 @@ SMS scam attacks disproportionately target senior citizens who may not recognize
 - **Statistics Card**: Received / Analyzed / Threats breakdown with progress indicator
 - **SMS Tabs**: Three-tab view (Unread / Read / Sent) with individual scroll controllers
 
----
+</details>
 
 ## Tech Stack
 
 | Layer             | Technologies                              |
 | ----------------- | ----------------------------------------- |
-| **Framework**     | Flutter 3.11, Dart 3.11                   |
+| **Framework**     | Flutter 3.47.8, Dart 3.13.7                   |
 | **Platform**      | Android (native, Kotlin)                  |
 | **ML Runtime**    | ONNX Runtime (`flutter_onnxruntime`)      |
-| **ML Model**      | MobileBERT (fine-tuned, exported to ONNX) |
+| **ML Model**      | fastText domain fusion (fine-tuned, exported to ONNX) |
 | **Database**      | SQLite (`sqflite`)                        |
-| **SMS Reading**   | `flutter_sms_inbox`                       |
+| **SMS Reading**   | `another_telephony`                       |
 | **SMS Listening** | `another_telephony`                       |
 | **SMS Sending**   | `another_telephony` (silent send)         |
 | **Contacts**      | `flutter_contacts`                        |
@@ -177,30 +173,33 @@ SMS scam attacks disproportionately target senior citizens who may not recognize
 
 ```yaml
 dependencies:
-  another_telephony: ^0.4.1 # SMS listening + sending
+  another_telephony: ^0.4.1 # SMS import, listening and sending
   flutter_contacts: ^1.1.9+2 # Contact picker and lookup
   flutter_local_notifications: ^20.1.0 # Local notification system
   flutter_onnxruntime: ^1.6.3 # ONNX model inference
-  flutter_sms_inbox: ^1.0.4 # Read SMS inbox
   path: ^1.9.1 # Path utilities
   permission_handler: ^12.0.1 # Runtime permissions
   shared_preferences: ^2.5.4 # Persistent key-value storage
   sqflite: ^2.4.2 # SQLite database
+  unorm_dart: ^0.3.0 # Unicode normalization
 ```
 
 ---
 
 ## Getting Started
 
-### Prerequisites
+### Install an APK
 
-- Flutter SDK 3.11+
-- Android SDK (API 21+)
-- Java 17+ (required by the Android Gradle plugin)
+Choose **Download Release APK** above for normal use. The debug build is for development. Both APKs use this project's Android debug signing configuration. Install one build on Android 7.0 (API 24) or later, then follow [First Run](#first-run).
+
+### Prerequisites for building from source
+
+- Flutter with Dart 3.11 or later (tested with Flutter 3.47.8 and Dart 3.13.7)
+- Android SDK platform 36
+- A local JDK 17 installation for the project's Gradle daemon
 - A physical Android device (SMS APIs don't work on emulators)
-- ~200MB free storage (for the ONNX model + app)
 
-### Installation
+### Build from source
 
 1. **Clone the repository**
 
@@ -209,34 +208,24 @@ dependencies:
    cd silverguard
    ```
 
-2. **Download the ML model**
+   The trained ONNX asset is included in the repository.
 
-   The ONNX model is hosted on Hugging Face (too large for GitHub):
-
-   👉 https://huggingface.co/tanishqmudaliar/SilverGuard
-
-   Download and place the files in `assets/ml/`:
-
-   ```
-   assets/ml/
-   ├── silver_guard.onnx
-   ├── vocab.txt
-   └── model_config.json
-   ```
-
-3. **Install dependencies**
+2. **Install dependencies**
 
    ```bash
    flutter pub get
    ```
 
-4. **Run on a physical device**
+3. **Run on a physical device**
+
+   List the available targets and replace `DEVICE_ID` with the ID of your Android phone.
 
    ```bash
-   flutter run
+   flutter devices
+   flutter run -d DEVICE_ID
    ```
 
-5. **Build a release APK** (optional)
+4. **Build a release APK** (optional)
 
    ```bash
    flutter build apk --release
@@ -246,11 +235,9 @@ dependencies:
 
 ### First Run
 
-1. **Grant Permissions**: The app requests SMS, Phone, Contacts, and Notification permissions on first launch. Tap "Grant Permissions" or the permission card.
-2. **Wait for AI Model**: The status message will show "Loading AI model..." — wait for it to complete.
-3. **Fetch All SMS**: Tap the "Fetch All SMS" card to bulk-import existing messages into the database.
-4. **Background Scanning**: The AI begins scanning all unchecked messages automatically. Progress is shown in the app bar.
-5. **Add Guardians**: Navigate to Settings (gear icon) to add trusted contacts who will be alerted about scams.
+1. Tap **Grant permissions** to enable SMS monitoring.
+2. Tap **Sync SMS** to import existing messages. Check **Overview** for scan progress.
+3. Open **Settings** to add trusted guardian contacts.
 
 ### Useful Commands
 
@@ -276,9 +263,11 @@ silverguard/
 │   │   ├── sms_message.dart             SmsMessage, UnreadSms, ReadSms, SentSms models
 │   │   └── guardian.dart                Guardian contact model
 │   ├── pages/
+│   │   ├── inbox_view.dart              Paginated mailboxes and message details
 │   │   └── settings_page.dart           Guardian CRUD, notification interval slider
 │   └── services/
-│       ├── scam_detector_service.dart   ONNX inference + WordPiece tokenizer
+│       ├── fasttext_features.dart       Unicode normalization, subwords and features
+│       ├── scam_detector_service.dart   fastText ONNX inference and softmax
 │       ├── scam_processor_service.dart  LIFO background processing queue
 │       ├── sms_service.dart             SMS fetching, listening, storage
 │       ├── contacts_service.dart        Phone number → contact name lookup
@@ -288,10 +277,9 @@ silverguard/
 │       └── sms_sender_service.dart      Silent SMS sending (guardian alerts)
 ├── assets/
 │   ├── ml/
-│   │   ├── silver_guard.onnx            Trained ONNX model (hosted externally)
-│   │   ├── vocab.txt                    WordPiece vocabulary (30,522 tokens)
-│   │   └── model_config.json            Model config (labels, I/O names)
-│   └── MODEL_HOSTING.md                 Model download instructions
+│   │   └── silverguard_fasttext_fusion.onnx  Self-contained fastText ONNX model
+
+│   └── MODEL_HOSTING.md                 Model packaging instructions
 ├── android/
 │   ├── app/
 │   │   ├── build.gradle.kts             App-level Gradle config (Java 17, desugaring)
@@ -323,8 +311,7 @@ App Start (main.dart)
   │
   ├─► ScamProcessorService.initialize()
   │     └─► ScamDetectorService.initialize()
-  │           └─ Load vocab.txt → Build tokenizer
-  │           └─ Load silver_guard.onnx → Create OrtSession
+  │           └─ Load silverguard_fasttext_fusion.onnx → Create OrtSession
   │
   ├─► SmsService.startListeningForIncomingSms()
   │     └─ Register telephony broadcast receiver
@@ -382,42 +369,23 @@ Android SMS_RECEIVED Broadcast
   │           ├─ DatabaseHelper.insertSms()        → sms table
   │           ├─ DatabaseHelper.insertUnread()      → unread table
   │           ├─ ScamProcessorService.pushIncoming() → top of stack
-  │           └─ onNewSmsReceived callback → UI SnackBar
+  │           └─ onNewSmsReceived callback → inbox refresh
   │
   └─► another_telephony (background handler)
         └─► backgroundMessageHandler() (top-level function)
-              └─ Logs only; foreground picks up on resume
+              └─ Logs receipt; Sync SMS imports device history
 ```
 
 ### Data Flow: Scam Detection
 
-```
-ScamProcessorService._processLoop()
-  │
-  ├─ Pop _ProcessingItem from stack (LIFO)
-  ├─► ScamDetectorService.detectScam(address, body)
-  │     ├─ _WordPieceTokenizer.encode(address, body)
-  │     ├─ Create OrtValue tensors [1, 128]
-  │     ├─ session.run(inputs)
-  │     ├─ Extract threat_score from output
-  │     └─ Return ScamDetectionResult
-  │
-  ├─ DatabaseHelper.updateUnreadThreatScore() or updateReadThreatScore()
-  │
-  ├─ If threat_score < 0.50 AND table == 'unread':
-  │     └─ DatabaseHelper.updateUnreadDecision(id, 'safe')
-  │
-  ├─ If threat_score ≥ 0.50 AND table == 'unread':
-  │     └─ NotificationService.showScamAlert()
-  │
-  ├─ onItemProcessed callback → UI refresh
-  │
-  └─ Future.delayed(rate limit based on priority)
-```
-
----
+For each queued message the detector builds fastText features, runs the ONNX graph and applies softmax. The processor saves the category and scam probability together, then checks whether the unread message needs an alert.
 
 ## UI / UX Design
+
+The Material 3 inbox supports per-mailbox paging and message details. A separate overview shows scan statistics while the inbox keeps its place.
+
+<details>
+<summary>v1.0.0 reference · Theme and color system</summary>
 
 ### Theme
 
@@ -449,7 +417,7 @@ scaffoldBackgroundColor: Color(0xFF0A0A0A)  // Near-black — page background
 | `#1A1A1A`  | App Bar      | AppBar background                             |
 | `#333333`  | Border       | Card borders, dividers                        |
 
----
+</details>
 
 ## Data Models
 
@@ -496,7 +464,7 @@ The `displayName` getter returns `contactName ?? address` for UI display.
 
 ### ReadSms
 
-Received messages that have been read. Same as `UnreadSms` but without the `decision` field — read messages don't trigger actionable notifications:
+The scan queue uses `ReadSms` for messages already read on the device. The database retains the prior decision for display in `InboxMessage` and for later changes to read status. Read messages skip actionable notifications.
 
 ```dart
 {
@@ -550,6 +518,11 @@ All models include `toMap()` for database insertion and `factory fromMap()` for 
 
 ### ScamDetectorService
 
+Loads the bundled ONNX session, encodes the SMS body and returns the most probable category and the probability of the scam class. Each inference releases its input and output tensors.
+
+<details>
+<summary>v1.0.0 reference · Detector service and WordPiece methods</summary>
+
 **File**: `lib/services/scam_detector_service.dart`
 
 The core AI inference service. Singleton accessed via `ScamDetectorService.instance`.
@@ -578,6 +551,8 @@ The core AI inference service. Singleton accessed via `ScamDetectorService.insta
 | `encode(textA, textB)` | Full BERT tokenization pipeline → `{input_ids, attention_mask}`     |
 | `_basicTokenize(text)` | Clean, lowercase, split on whitespace/punctuation                   |
 | `_wordPiece(word)`     | Sub-word splitting with `##` prefix; returns `[UNK]` if > 200 chars |
+
+</details>
 
 ### ScamProcessorService
 
@@ -615,7 +590,7 @@ Coordinates SMS reading from the device, real-time listening, and database stora
 
 **Responsibilities**:
 
-- Fetch all SMS from the device inbox using `flutter_sms_inbox`
+- Fetch inbox and sent SMS by provider ID in batches of 250 using `another_telephony`
 - Distribute messages into `sms`, `unread`, `read`, and `sent` tables
 - Listen for incoming SMS using `another_telephony`
 - Resolve contact names and push new messages to the scam processor
@@ -629,7 +604,7 @@ Coordinates SMS reading from the device, real-time listening, and database stora
 | `getUnreadSms()` / `getReadSms()` / `getSentSms()` | Read from database                                   |
 | `getStats()`                                       | Aggregate statistics from all tables                 |
 
-**Background Handler**: The `backgroundMessageHandler()` function is a top-level `@pragma('vm:entry-point')` function required by `another_telephony` for SMS received while the app is in the background. It logs the message; the foreground handler processes it when the app resumes.
+**Background Handler**: The `backgroundMessageHandler()` function is a top-level `@pragma('vm:entry-point')` function required by `another_telephony` for SMS received while the app is in the background. It logs receipt in the background. Tap **Sync SMS** after reopening the app to import missed messages.
 
 ### ContactsService
 
@@ -669,7 +644,7 @@ For a phone number like `+91 98765 43210`, the service generates:
 
 SQLite database manager for all five tables. Singleton with lazy initialization.
 
-**Database**: `silverguard.db` (current schema version: 3)
+**Database**: `silverguard.db` (current schema version: 5)
 
 **Key Features**:
 
@@ -678,7 +653,7 @@ SQLite database manager for all five tables. Singleton with lazy initialization.
 - Indexed columns for fast queries (`address`, `date`)
 - `UNIQUE` constraints to prevent duplicate entries
 - Aggregate statistics query combining counts from multiple tables
-- Schema migrations (v1 → v2 → v3)
+- Schema migrations (v1 → v2 → v3 → v4 → v5)
 
 ### NotificationService
 
@@ -725,6 +700,22 @@ Sends SMS messages silently using the `Telephony` API without opening the compos
 ---
 
 ## AI / ML Pipeline
+
+SilverGuard normalizes the message body, extracts character n-grams of lengths 3–5 and maps their UTF-8 CRC32 hashes to buckets 1–59999. Twelve numeric features describe links, phone numbers, currency, keywords, casing, digits, length and script.
+
+| Tensor | Type and shape |
+| --- | --- |
+| `ngram_ids` | int64, one ID per n-gram |
+| `offsets` | int64, `[0]` for one message |
+| `tabular` | float32, `[1, 12]` |
+| `logits` | float32, `[1, 4]` in ham, promotional, commercial spam, scam order |
+
+The app applies stable softmax to the four logits. Alert decisions use the fourth probability. Sent SMS bypass classification.
+
+The four categories appear as **Likely legitimate**, **Promotional**, **Commercial spam** and **Possible scam**. The most probable class supplies the label. An empty or whitespace-only body receives a zero scam score.
+
+<details>
+<summary>v1.0.0 reference · MobileBERT model, configuration, WordPiece and inference flow</summary>
 
 ### Model Architecture
 
@@ -853,7 +844,7 @@ ScamDetectionResult(
 )
 ```
 
----
+</details>
 
 ## Scam Processing Architecture
 
@@ -880,50 +871,25 @@ Since it's LIFO, unread messages (on top) are processed before read messages (on
 
 ### Processing Loop
 
-```dart
-while (_isRunning) {
-  if (_stack.isEmpty) {
-    // Create a Completer and await it
-    // Fulfilled when pushIncoming() or reloadUncheckedMessages() is called
-    _itemAvailable = Completer<void>();
-    await _itemAvailable!.future;
-    continue;
-  }
-
-  final item = _stack.removeLast();  // LIFO pop
-
-  // Run AI inference
-  final result = await _detector.detectScam(item.address, item.body);
-
-  // Update database
-  if (item.table == 'unread') {
-    await _dbHelper.updateUnreadThreatScore(item.id, result.threatScore);
-    if (result.threatScore < 0.50) {
-      await _dbHelper.updateUnreadDecision(item.id, 'safe');
-    } else {
-      await _notificationService.showScamAlert(...);
-    }
-  } else {
-    await _dbHelper.updateReadThreatScore(item.id, result.threatScore);
-  }
-
-  // Rate limiting
-  await Future.delayed(Duration(milliseconds: delay));
-}
-```
+The processor scans the newest pending message in priority order, saves its category and score, and raises any required alert. It waits for more messages when the stack is empty.
 
 ### Wake-Up Mechanism
 
 When the stack is empty, the loop awaits a `Completer`. It is woken up when:
 
 - `pushIncoming()` is called (new SMS arrives)
-- `reloadUncheckedMessages()` is called (user taps Fetch All SMS)
+- `reloadUncheckedMessages()` is called (user taps Sync SMS)
 
 The Completer is completed and set to `null`, allowing the loop to continue.
 
 ---
 
 ## Threat Classification
+
+The message view shows the predicted category. Overview groups scam probabilities below 30% as safe, 30% to below 50% as uncertain, 50% to below 70% as suspicious, and 70% or higher as scam. Pending unread messages qualify for notifications starting at 50%.
+
+<details>
+<summary>v1.0.0 reference · Earlier verdict table</summary>
 
 | Threat Score  | Verdict        | isScam | Auto Decision (Unread) | Notification |
 | ------------- | -------------- | ------ | ---------------------- | ------------ |
@@ -935,7 +901,9 @@ The Completer is completed and set to `null`, allowing the loop to continue.
 | `0.70 – 0.79` | LIKELY SCAM    | true   | —                      | Yes          |
 | `≥ 0.80`      | HIGH RISK SCAM | true   | —                      | Yes          |
 
-### Decision States (Unread Only)
+</details>
+
+### Decision States
 
 | Decision    | How It's Set                        | Meaning                                 |
 | ----------- | ----------------------------------- | --------------------------------------- |
@@ -951,8 +919,7 @@ A notification is shown when ALL of the following are true:
 1. The message is from the `unread` table
 2. `threat_score ≥ 0.50`
 3. `NotificationService` is initialized
-
-Periodic re-checks additionally require: 4. `decision IS NULL` (user hasn't acted on it yet)
+4. The message still has a pending decision (`decision IS NULL`). Periodic checks use this same condition.
 
 ---
 
@@ -1054,14 +1021,14 @@ App Launch
   │   └─ Check all 4 permissions
   │
   ├─ If all granted:
-  │   └─ Proceed to _initializeServices()
+  │   └─ Proceed to _startServices()
   │
   └─ If any denied:
-      └─ Show permission card with "TAP TO ENABLE"
+      └─ Show the "Grant permissions" button
           │
-          ├─ User taps card
+          ├─ User taps "Grant permissions"
           │   └─ PermissionService.requestAllPermissions()
-          │       ├─ If all granted → _initializeServices()
+          │       ├─ If all granted → _startServices()
           │       └─ If any denied:
           │           ├─ Check isAnyPermissionPermanentlyDenied()
           │           └─ If permanently denied → Show dialog:
@@ -1082,6 +1049,11 @@ If a permission is permanently denied (user selected "Don't ask again"), the app
 ---
 
 ## Model Hosting
+
+The APK includes a self-contained fastText ONNX graph with its learned embeddings. To package a new training export, follow the [model packaging instructions](assets/MODEL_HOSTING.md).
+
+<details>
+<summary>v1.0.0 reference · External model hosting and setup for older builds</summary>
 
 The trained ONNX model (`silver_guard.onnx`) exceeds GitHub's 100MB file size limit and is hosted externally on Hugging Face:
 
@@ -1125,11 +1097,11 @@ flutter:
 - Hugging Face provides free, versioned model hosting optimized for ML artifacts
 - Separating code from model weights follows ML best practices
 
----
+</details>
 
 ## Database Schema
 
-SilverGuard uses SQLite (`silverguard.db`, schema version 3) with five tables:
+SilverGuard uses SQLite (`silverguard.db`, schema version 5) with five tables:
 
 ### `sms` — Raw SMS Storage
 
@@ -1165,6 +1137,7 @@ Received messages that haven't been read by the user. These are the primary targ
 | `created_at`     | INTEGER | NOT NULL    | When inserted                                       |
 | `updated_at`     | INTEGER | NOT NULL    | Last modification                                   |
 | `threat_score`   | REAL    | —           | AI threat score 0.0–1.0 (NULL = not yet classified) |
+| `category` | TEXT | Nullable | Predicted fastText category |
 | `decision`       | TEXT    | —           | `safe` / `dismissed` / `reported` (NULL = pending)  |
 
 **Unique Constraint**: `UNIQUE(address, date, body)`
@@ -1173,7 +1146,7 @@ Received messages that haven't been read by the user. These are the primary targ
 
 ### `read` — Received + Read (with AI scoring)
 
-Same schema as `unread` but **without** the `decision` column. Read messages are scored by AI for statistics but don't trigger actionable notifications.
+Read messages retain their classification and any prior alert decision. Only unread messages trigger alerts.
 
 | Column           | Type    | Constraint  | Description                                         |
 | ---------------- | ------- | ----------- | --------------------------------------------------- |
@@ -1186,6 +1159,8 @@ Same schema as `unread` but **without** the `decision` column. Read messages are
 | `created_at`     | INTEGER | NOT NULL    | When inserted                                       |
 | `updated_at`     | INTEGER | NOT NULL    | Last modification                                   |
 | `threat_score`   | REAL    | —           | AI threat score 0.0–1.0 (NULL = not yet classified) |
+| `category` | TEXT | Nullable | Predicted fastText category |
+| `decision` | TEXT | Nullable | Prior alert decision retained during sync |
 
 **Indexes**: `idx_read_address`, `idx_read_date`
 
@@ -1217,7 +1192,7 @@ Messages sent by the user. No AI fields — sent messages are never scanned.
 
 ### Statistics Query
 
-The `getStats()` method runs multiple aggregate queries to produce:
+The `getStats()` method returns these counts in one SQLite query.
 
 ```dart
 {
@@ -1264,21 +1239,26 @@ This column enables tracking user actions on notifications (safe / dismissed / r
 
 ---
 
+### Version 3 → Version 4
+
+Both received-message tables gain a category column. Existing scores are queued for a fresh scan. Dismissed and reported decisions are preserved.
+
+### Version 4 → Version 5
+
+The `read` table gains a `decision` column. A sync moves messages between Read and Unread when their status changes on the device, carrying over their score, category and any prior decision.
+
 ## Performance Optimizations
 
 ### Batch Database Inserts
 
-When fetching all SMS from the device, messages are inserted using `db.batch()`:
+The importer reads inbox and sent IDs separately, then fetches message bodies in groups of 250. SQLite commits the raw and mailbox records for each group together. A retry can resume by syncing again, and each mailbox displays 25 messages per page.
 
-```dart
-final batch = db.batch();
-for (final sms in smsList) {
-  batch.insert('sms', sms.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
-}
-await batch.commit(noResult: true);
-```
+### Inbox refresh
 
-This is significantly faster than individual inserts, especially for devices with thousands of SMS messages.
+Scan completions and incoming messages coalesce into one refresh per second. The active mailbox queries a bounded SQLite page ordered by timestamp and row ID. Count and rows come from the same transaction.
+
+<details>
+<summary>v1.0.0 reference · Dashboard refresh and debounce implementation</summary>
 
 ### Debounced UI Refresh
 
@@ -1313,6 +1293,8 @@ This ensures:
 - Subsequent callbacks within 2 seconds are batched
 - A trailing refresh fires at the end of the cooldown
 
+</details>
+
 ### In-Memory Contact Lookup
 
 Instead of querying contacts on every SMS, the `ContactsService` loads all contacts into a `Map<String, String>` on startup. Lookups are O(1) hash-map checks with O(n) variant generation per query (n ≈ 5-7 variants).
@@ -1327,19 +1309,7 @@ The LIFO stack ensures recently arrived messages are processed first (most relev
 
 ### Tensor Cleanup
 
-After each ONNX inference, both input and output tensors are explicitly disposed:
-
-```dart
-await inputIdsTensor.dispose();
-await attentionMaskTensor.dispose();
-for (final tensor in results.values) {
-  await tensor.dispose();
-}
-```
-
-This prevents memory leaks during long scanning sessions.
-
----
+The detector disposes input and output tensors in a `finally` block after each inference.
 
 ## Privacy & Security
 
@@ -1348,7 +1318,7 @@ This prevents memory leaks during long scanning sessions.
 - All AI inference runs locally using ONNX Runtime
 - No SMS data is sent to any server or cloud service
 - No analytics, telemetry, or crash reporting
-- No internet permission is requested or required
+- The release build can scan offline. Flutter uses network access for debug tooling.
 
 ### Data Storage
 
@@ -1362,19 +1332,19 @@ This prevents memory leaks during long scanning sessions.
 - `READ_SMS`: Read-only access to device SMS inbox
 - `RECEIVE_SMS`: Passive listener; does not modify or delete any SMS
 - `SEND_SMS`: Only used to send guardian alerts; never sends unsolicited messages
-- SMS content is only stored locally and never transmitted
+- Classification uses local message content. The incoming SMS handlers also write sender and message text to device logs.
 
 ### Contact Access
 
 - `READ_CONTACTS`: Read-only access, no modifications
-- Contact data is cached in memory only (not persisted to disk)
-- Only phone numbers and display names are loaded (no photos, emails, etc.)
+- The contact lookup cache uses phone numbers and display names in memory.
+- SQLite stores resolved contact names with messages and saves the names and numbers of configured guardians.
 
 ### Guardian Alerts
 
 - SMS alerts are sent silently using the system's `Telephony` API
 - Alert content is limited to a 100-character preview of the scam message
-- No personal information about the user is included in alerts
+- The preview may contain personal details from the original SMS. Tapping **Report** sends it to every configured guardian.
 
 ---
 
@@ -1384,7 +1354,7 @@ This prevents memory leaks during long scanning sessions.
 
 ```kotlin
 android {
-    namespace = "com.example.silverguard"
+    namespace = "com.wholetuscook.silverguard"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -1399,7 +1369,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.silverguard"
+        applicationId = "com.wholetuscook.silverguard"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
     }
@@ -1414,21 +1384,12 @@ dependencies {
 
 - **Java 17** required for modern Android Gradle plugins
 - **Core Library Desugaring** enabled for using Java 8+ APIs on older Android versions
-- **Application ID**: `com.example.silverguard` (change this for production releases)
+- **Application ID**: `com.wholetuscook.silverguard`
 - Lint errors set to non-fatal (`abortOnError = false`)
 
-### Asset Declaration (`pubspec.yaml`)
+### Asset Declaration
 
-```yaml
-flutter:
-  uses-material-design: true
-  assets:
-    - assets/ml/
-```
-
-All files in `assets/ml/` are bundled into the APK. This includes the ONNX model, vocabulary, and config.
-
----
+Flutter bundles `assets/ml/silverguard_fasttext_fusion.onnx` explicitly. Android identifies the app as `com.wholetuscook.silverguard`. Users switching from the earlier package must grant permissions, sync SMS and configure guardians in the new install.
 
 ## Configuration
 
@@ -1436,8 +1397,8 @@ All files in `assets/ml/` are bundled into the APK. This includes the ONNX model
 | ------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | **Notification Check Interval** | 5, 10, 15, 30, 60 min (default: `30`)                                       | How often periodic re-checks run for pending scam alerts; persisted in `SharedPreferences` under `notification_check_interval_minutes` |
 | **Threat Score Thresholds**     | Safe `< 0.30`, Uncertain `0.30–0.49`, Suspicious `0.50–0.69`, Scam `≥ 0.70` | Determines badge color and whether a notification is triggered                                                                         |
-| **Application ID**              | `com.example.silverguard`                                                   | Set in `android/app/build.gradle.kts`; must be changed before Play Store publishing                                                    |
-| **Model Assets Path**           | `assets/ml/`                                                                | Location expected for `silver_guard.onnx`, `vocab.txt`, `model_config.json`                                                            |
+| **Application ID**              | `com.wholetuscook.silverguard`                                                   | Set in `android/app/build.gradle.kts`                                                    |
+| **Model Assets Path**           | `assets/ml/`                                                                | Contains the self-contained fastText graph                                                            |
 
 ---
 
@@ -1447,28 +1408,25 @@ All files in `assets/ml/` are bundled into the APK. This includes the ONNX model
 | ------------------------ | ------------------------------------------------------------------------------- |
 | **Android Only**         | iOS does not allow third-party apps to read or intercept SMS                    |
 | **Physical Device**      | SMS APIs require a real device; emulators cannot receive real SMS               |
-| **Model Size**           | ONNX model is ~100MB+, significantly increases APK size                         |
+| **Model Size**           | Bundled ONNX model is about 15.4 MB                         |
 | **No Cloud Sync**        | All data stays on the device; no backup or sync mechanism                       |
 | **Single Device**        | No cross-device data sharing or migration                                       |
 | **Background Limits**    | Android may kill background SMS listener on battery-optimized devices           |
 | **No OTA Model Updates** | Model cannot be updated without rebuilding and reinstalling the app             |
-| **English Bias**         | MobileBERT is trained on English SMS; accuracy may be lower for other languages |
 | **Large Inbox Latency**  | Devices with 10,000+ SMS may experience slow initial import                     |
 | **No Whitelisting**      | Cannot manually mark senders as safe to skip AI scanning                        |
-| **Application ID**       | Uses `com.example.silverguard` — must be changed for Play Store publishing      |
 
 ---
 
 ## Troubleshooting
 
-### "AI Model failed to load"
+### Flutter finds multiple devices
 
-- **Cause**: The ONNX model or vocabulary file is missing from `assets/ml/`
-- **Fix**:
-  1. Download all files from [Hugging Face](https://huggingface.co/tanishqmudaliar/SilverGuard)
-  2. Place them in `assets/ml/`
-  3. Run `flutter clean && flutter pub get`
-  4. Rebuild the app
+Run `flutter devices`, then use `flutter run -d DEVICE_ID` with the Android device ID. Wireless IDs can change between connections. The project selects JDK 17 through `android/gradle/gradle-daemon-jvm.properties`.
+
+### "Monitoring unavailable"
+
+Tap **Retry**. For development builds, check that the tracked ONNX file is present in `assets/ml/` and rebuild the APK.
 
 ### "Permissions denied"
 
@@ -1505,13 +1463,13 @@ All files in `assets/ml/` are bundled into the APK. This includes the ONNX model
   3. Check that the guardian phone number is valid and reachable
   4. On dual-SIM devices, ensure the active SIM can send SMS
 
-### "Fetch All SMS takes too long"
+### Why is the received count lower than expected?
 
-- **Cause**: Device has a very large SMS inbox (10,000+ messages)
-- **Fix**:
-  1. Wait for the import to complete (progress is shown)
-  2. Subsequent fetches only insert new messages (duplicates are ignored)
-  3. Consider clearing old SMS from the device's native SMS app
+Builds using `flutter_sms_inbox` 1.0.5 could stop after 200 records across all mailboxes. Sent messages took the first slots. In v2, tap **Sync SMS** and wait for the completion message. **Total SMS** includes sent messages, **Received** counts Read and Unread together, and **Analyzed** increases as scanning finishes. MMS and RCS conversations fall outside the SMS import.
+
+### "Sync SMS takes too long"
+
+The importer saves groups of 250 messages. If a sync is interrupted, tap **Sync SMS** again. Existing entries are matched by address, timestamp and body, and changes to read status are applied in the same transaction.
 
 ### "App crashes on startup"
 
@@ -1528,7 +1486,7 @@ All files in `assets/ml/` are bundled into the APK. This includes the ONNX model
 - **Fix**:
   1. Grant contacts permission
   2. Restart the app (contacts are loaded on initialization)
-  3. Tap "Fetch All SMS" to reimport with contact names
+  3. Tap "Sync SMS" to reimport with contact names
 
 ---
 

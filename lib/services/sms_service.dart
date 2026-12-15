@@ -1,5 +1,6 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
-import 'package:flutter_sms_inbox/flutter_sms_inbox.dart' as sms_inbox;
 import 'package:another_telephony/telephony.dart' as telephony;
 import '../models/sms_message.dart';
 import 'database_helper.dart';
@@ -17,17 +18,23 @@ void backgroundMessageHandler(telephony.SmsMessage message) async {
 }
 
 class SmsService {
-  static final SmsService instance = SmsService._init();
-  final sms_inbox.SmsQuery _smsQuery = sms_inbox.SmsQuery();
-  final telephony.Telephony _telephony = telephony.Telephony.instance;
+  static final SmsService instance = SmsService._(
+    telephony.Telephony.instance,
+    ContactsService.instance,
+  );
+  final telephony.Telephony _telephony;
   final DatabaseHelper _dbHelper = DatabaseHelper.instance;
-  final ContactsService _contactsService = ContactsService.instance;
+  final ContactsService _contactsService;
   final ScamProcessorService _scamProcessor = ScamProcessorService.instance;
 
   /// Callback for when new SMS is received (for UI updates)
   Function(telephony.SmsMessage)? onNewSmsReceived;
 
-  SmsService._init();
+  SmsService._(this._telephony, this._contactsService);
+
+  @visibleForTesting
+  SmsService.forTesting(telephony.Telephony provider, ContactsService contacts)
+    : this._(provider, contacts);
 
   /// Initialize contacts before fetching SMS
   Future<void> initializeContacts() async {
@@ -36,102 +43,54 @@ class SmsService {
 
   /// Fetch all SMS from inbox and store in all tables (sms, unread, read, sent)
   Future<Map<String, int>> fetchAndStoreAllSms() async {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    if (!_contactsService.isLoaded) await initializeContacts();
 
-    // Ensure contacts are loaded
-    if (!_contactsService.isLoaded) {
-      await initializeContacts();
-    }
-
-    // Lists for each table
-    final List<SmsMessage> allSms = [];
-    final List<UnreadSms> unreadList = [];
-    final List<ReadSms> readList = [];
-    final List<SentSms> sentList = [];
-
-    // Fetch all SMS using flutter_sms_inbox
-    final List<sms_inbox.SmsMessage> messages = await _smsQuery.getAllSms;
-
-    for (final msg in messages) {
-      final address = msg.address ?? '';
-      final body = msg.body ?? '';
-      final date = msg.date?.millisecondsSinceEpoch ?? now;
-      final type = _convertSmsKindToType(msg.kind);
-      final isRead = msg.read ?? false;
-
-      // Lookup contact name
-      final contactName = _contactsService.getContactName(address);
-
-      // Add to main sms table
-      allSms.add(
-        SmsMessage(
-          address: address,
-          body: body,
-          date: date,
-          type: type,
-          read: isRead ? 1 : 0,
-          serviceCenter: null,
-          createdAt: now,
-        ),
+    final counts = {'total': 0, 'unread': 0, 'read': 0, 'sent': 0};
+    for (final isSent in [false, true]) {
+      final query = isSent ? _telephony.getSentSms : _telephony.getInboxSms;
+      // Snapshot sorted provider IDs first. Sparse IDs and equal timestamps
+      // cannot shift page boundaries, and message bodies stay in small batches.
+      const id = telephony.SmsColumn.ID;
+      final ids = await query(
+        columns: [id],
+        sortOrder: [telephony.OrderBy(id)],
       );
-
-      // Distribute to appropriate table based on type and read status
-      if (type == 2) {
-        // Sent message
-        sentList.add(
-          SentSms(
-            address: address,
-            contactName: contactName,
-            body: body,
-            date: date,
-            serviceCenter: null,
-            createdAt: now,
-            updatedAt: now,
-          ),
+      const batchSize = 250;
+      for (var start = 0; start < ids.length; start += batchSize) {
+        final end = math.min(start + batchSize, ids.length) - 1;
+        final range = telephony.SmsFilter.where(id)
+            .greaterThanOrEqualTo(ids[end].id!.toString())
+            .and(id)
+            .lessThanOrEqualTo(ids[start].id!.toString());
+        final messages = await query(
+          columns: const [
+            telephony.SmsColumn.ADDRESS,
+            telephony.SmsColumn.BODY,
+            telephony.SmsColumn.DATE,
+            telephony.SmsColumn.READ,
+          ],
+          filter: range,
         );
-      } else if (isRead) {
-        // Received + Read
-        readList.add(
-          ReadSms(
-            address: address,
-            contactName: contactName,
-            body: body,
-            date: date,
-            serviceCenter: null,
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final batch = <SmsMessage>[];
+        for (final message in messages) {
+          final sms = SmsMessage(
+            address: message.address ?? '',
+            body: message.body ?? '',
+            date: message.date ?? now,
+            type: isSent ? 2 : 1,
+            read: message.read == true ? 1 : 0,
             createdAt: now,
-            updatedAt: now,
-            threatScore: null, // Not classified yet
-          ),
-        );
-      } else {
-        // Received + Unread
-        unreadList.add(
-          UnreadSms(
-            address: address,
-            contactName: contactName,
-            body: body,
-            date: date,
-            serviceCenter: null,
-            createdAt: now,
-            updatedAt: now,
-            threatScore: null, // Not classified yet
-          ),
-        );
+          );
+          batch.add(sms);
+          final mailbox = sms.mailbox.name;
+          counts[mailbox] = counts[mailbox]! + 1;
+        }
+        await _dbHelper.syncSmsBatch(batch, _contactsService.getContactName);
+        counts['total'] = counts['total']! + batch.length;
       }
     }
-
-    // Insert into all tables (duplicates are ignored)
-    await _dbHelper.insertMultipleSms(allSms);
-    await _dbHelper.insertMultipleUnread(unreadList);
-    await _dbHelper.insertMultipleRead(readList);
-    await _dbHelper.insertMultipleSent(sentList);
-
-    return {
-      'total': allSms.length,
-      'unread': unreadList.length,
-      'read': readList.length,
-      'sent': sentList.length,
-    };
+    return counts;
   }
 
   /// Start listening for incoming SMS using another_telephony
@@ -212,17 +171,6 @@ class SmsService {
     // Notify UI callback if set
     onNewSmsReceived?.call(message);
     debugPrint('SmsService: Callback triggered');
-  }
-
-  /// Convert SmsMessageKind to type integer
-  int _convertSmsKindToType(sms_inbox.SmsMessageKind? kind) {
-    switch (kind) {
-      case sms_inbox.SmsMessageKind.sent:
-        return 2;
-      case sms_inbox.SmsMessageKind.received:
-      default:
-        return 1;
-    }
   }
 
   // ==================== GETTERS ====================

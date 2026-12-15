@@ -1,55 +1,18 @@
-# Model Hosting Information
+# Packaging the fastText model
 
-## ⚠ Important Notice
+The Flutter asset `assets/ml/silverguard_fasttext_fusion.onnx` contains the trained graph and weights in one file. A normal checkout is ready to build and runs offline.
 
-The trained model file (`silver_guard.onnx`) is **NOT hosted on GitHub**.
+To refresh it, use the training project's Python environment with `onnx` installed. Keep the exported graph and its matching `.onnx.data` weights together in the training project's `model` directory. From the app repository, supply that graph path as `source`:
 
-GitHub enforces a strict file size limit (100MB), and the ONNX model exceeds that limit.  
-To maintain a clean and lightweight repository, all trained model artifacts are hosted externally.
+```python
+from pathlib import Path
+import onnx
 
----
-
-## 🤖 Hugging Face Model Repository
-
-The complete model files are available at:
-
-👉 https://huggingface.co/tanishqmudaliar/SilverGuard
-
----
-
-## 📦 Available Files
-
-The following files are hosted on Hugging Face:
-
-- `silver_guard.onnx`
-- `vocab.txt`
-- `model_config.json`
-
----
-
-## 🗂️ How to Use
-
-1. Download the required files from Hugging Face.
-2. Place them inside the `model/` directory:
-
-```text
-model/
-├── silver_guard.onnx
-├── vocab.txt
-└── model_config.json
+source = Path(input("Path to the training export (.onnx): "))
+model = onnx.load(source, load_external_data=True)
+target = Path("assets/ml/silverguard_fasttext_fusion.onnx")
+onnx.save_model(model, target, save_as_external_data=False)
+onnx.checker.check_model(str(target))
 ```
 
-3. Run inference normally.
-
----
-
-## 🔎 Why External Hosting?
-
-- Keeps GitHub repository lightweight
-- Follows industry best practices for ML projects
-- Ensures versioned model storage
-- Supports large file handling
-
----
-
-For questions or issues, please open a GitHub issue in this repository.
+Check the export’s feature order, hash buckets and class order against `lib/services/fasttext_features.dart` and `lib/models/sms_message.dart` before rebuilding. If replacing the model in a later release, version the asset filename to invalidate the ONNX plugin’s extracted-file cache.
